@@ -16,6 +16,32 @@ the currently deployed `VERSION` ref (tag or commit SHA).
 This repository provides the bot/action logic. Triggering when to run the bot
 is configured in the consuming repository workflows.
 
+## Release approval reminder
+
+The [release reminder workflow](.github/workflows/release-reminder.yml) posts
+open manifests and Terraform auto-PR summaries to `#notify-dev` at 9 a.m.
+Toronto time, Monday through Thursday. It can also be run manually with
+`workflow_dispatch`. If neither repository has an open auto-PR, it posts nothing.
+GitHub may delay scheduled workflows, especially at the start of an hour.
+
+Before enabling it, fill in [release-reminder-mapping.json](release-reminder-mapping.json):
+
+- Set `oncallGroupId` to the Slack user group ID for `@notify-oncall`.
+- Set each author value to their Slack member ID. Keys must match the commit
+  author names shown in the PR bot's copy-ready summary; add aliases if needed.
+  The names are examples from recent auto-PRs, not an exhaustive roster.
+
+The workflow uses `SLACK_NOTIFY_WEBHOOK` and a GitHub Actions token to read
+the public repositories. Unmapped authors and an unset on-call group are
+called out for manual mention; bot authors are excluded. If a summary cannot
+be read or multiple auto-PRs exist, the message asks for a manual check.
+Slack notifies mentioned users only if they belong to the channel.
+Disable the existing Slack reminder separately to avoid duplicate posts.
+
+Run the reminder tests with `node --test release-reminder.node-test.cjs`. The
+workflow runs from the default branch, so it must be merged before the scheduled
+run starts.
+
 ## Environment variables
 
 | Variable | Default | Description |
