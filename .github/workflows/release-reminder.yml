@@ -1,0 +1,32 @@
+name: Release approval reminder
+
+on:
+  push:
+    branches: [auto-release-wf]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 9 * * 1-4"
+      timezone: America/Toronto
+
+permissions:
+  contents: read
+
+jobs:
+  release-reminder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Post release approval reminder
+        run: node release-reminder.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_NOTIFY_WEBHOOK: ${{ secrets.NOTIFY_DEV_SLACK_WEBHOOK }}

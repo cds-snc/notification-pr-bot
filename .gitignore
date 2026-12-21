@@ -2,3 +2,4 @@ node_modules
 .tool-versions
 .vscode
 .env
+.DS_Store
