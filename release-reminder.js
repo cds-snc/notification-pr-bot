@@ -128,9 +128,18 @@ async function run({ token, webhook, mapping, fetchImpl = fetch }) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text }),
+    redirect: "manual",
   });
-  if (!response.ok || (await response.text()) !== "ok") {
-    throw new Error(`Slack webhook failed with HTTP ${response.status}`);
+  if (!response.ok) {
+    const redirect = response.status >= 300 && response.status < 400 ? " (redirect not followed)" : "";
+    throw new Error(`Slack webhook returned HTTP ${response.status}${redirect}`);
+  }
+  const responseBody = (await response.text()).trim();
+  if (responseBody !== "ok") {
+    const responseType = !responseBody ? "empty"
+      : /^</.test(responseBody) ? "HTML or XML"
+        : /^[{[]/.test(responseBody) ? "JSON-like" : "text";
+    throw new Error(`Slack webhook returned HTTP ${response.status} with an unexpected ${responseType} response`);
   }
   console.log("Release reminder posted to Slack.");
 }

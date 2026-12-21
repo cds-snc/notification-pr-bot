@@ -73,6 +73,7 @@ test("posts only when an auto-PR exists and surfaces GitHub and Slack failures",
   const calls = [];
   let includePR = false;
   let slackStatus = 200;
+  let slackBody = "ok";
   let githubStatus = 200;
   const fetchImpl = async (url, options = {}) => {
     calls.push({ url, options });
@@ -85,7 +86,7 @@ test("posts only when an auto-PR exists and surfaces GitHub and Slack failures",
           : [],
       };
     }
-    return { ok: slackStatus === 200, status: slackStatus, text: async () => "ok" };
+    return { ok: slackStatus === 200, status: slackStatus, text: async () => slackBody };
   };
   const options = { token: "token", webhook: "https://example.test/webhook", mapping, fetchImpl };
   await run(options);
@@ -94,8 +95,17 @@ test("posts only when an auto-PR exists and surfaces GitHub and Slack failures",
   await run(options);
   const slackCall = calls.find((call) => call.url === options.webhook);
   assert.match(JSON.parse(slackCall.options.body).text, /<@U123>/);
+  assert.equal(slackCall.options.redirect, "manual");
+  slackBody = "  ok\n";
+  await run(options);
+  slackBody = "<html>private response</html>";
+  await assert.rejects(run(options), {
+    message: "Slack webhook returned HTTP 200 with an unexpected HTML or XML response",
+  });
+  slackStatus = 302;
+  await assert.rejects(run(options), /HTTP 302 \(redirect not followed\)/);
   slackStatus = 500;
-  await assert.rejects(run(options), /Slack webhook failed/);
+  await assert.rejects(run(options), /Slack webhook returned HTTP 500/);
   githubStatus = 403;
   await assert.rejects(run(options), /GitHub returned 403/);
 });
