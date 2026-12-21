@@ -29,4 +29,4 @@ jobs:
         run: node release-reminder.js
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SLACK_NOTIFY_WEBHOOK: ${{ secrets.SLACK_NOTIFY_WEBHOOK }}
+          SLACK_NOTIFY_WEBHOOK: ${{ secrets.NOTIFY_DEV_SLACK_WEBHOOK }}
