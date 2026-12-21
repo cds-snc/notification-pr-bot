@@ -1,6 +1,8 @@
 name: Release approval reminder
 
 on:
+  push:
+    branches: [auto-release-wf]
   workflow_dispatch:
   schedule:
     - cron: "0 9 * * 1-4"
