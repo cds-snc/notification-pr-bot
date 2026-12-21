@@ -32,7 +32,8 @@ Before enabling it, fill in [release-reminder-mapping.json](release-reminder-map
   The names are examples from recent auto-PRs, not an exhaustive roster.
 
 The workflow uses `SLACK_NOTIFY_WEBHOOK` and a GitHub Actions token to read
-the public repositories. Unmapped authors and an unset on-call group are
+the public repositories. The webhook can return Slack's plain `ok` or a proxy
+JSON response with `"ok": true`. Unmapped authors and an unset on-call group are
 called out for manual mention; bot authors are excluded. If a summary cannot
 be read or multiple auto-PRs exist, the message asks for a manual check.
 Slack notifies mentioned users only if they belong to the channel.

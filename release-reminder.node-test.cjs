@@ -16,7 +16,7 @@ function pr(number, lines) {
   };
 }
 
-test("formats both summaries and mentions their listed commit authors once", () => {
+test("formats the reminder and mentions commit authors alongside their changes", () => {
   const manifests = pr(1, [
     "NOTIFICATION-API",
     "- [#10](https://github.com/cds-snc/notification-api/pull/10) - Fix <widget> & things — Alice Example",
@@ -30,10 +30,15 @@ test("formats both summaries and mentions their listed commit authors once", () 
     { repo: "notification-terraform", prs: [terraform] },
   ], mapping);
 
-  assert.match(result, /<!subteam\^S123>/);
-  assert.equal((result.match(/<@U123>/g) || []).length, 1);
+  assert.match(result, /^Reminder: <!subteam\^S123> Shall we <https:\/\/docs\.google\.com\/document\/d\/[^|]+\|release> Notify today\?/);
+  assert.match(result, /NOTIFICATION-API/);
+  assert.match(result, /NOTIFICATION-TERRAFORM/);
   assert.match(result, /<https:\/\/github.com\/cds-snc\/notification-api\/pull\/10\|#10>/);
-  assert.match(result, /Fix &lt;widget&gt; &amp; things — Alice Example/);
+  assert.match(result, /Fix &lt;widget&gt; &amp; things — <@U123>/);
+  assert.match(result, /Update — <@U123> \[github\]/);
+  assert.match(result, /Rebuild — notify-pr-bot\[bot\]/);
+  assert.match(result, /react with :\+1:/);
+  assert.match(result, /Release PRs: <https:\/\/github.com\/cds-snc\/repo\/pull\/1\|notification-manifests #1>/);
   assert.match(result, /Mention manually \(Slack ID not mapped\):\* Bob Example/);
   assert.doesNotMatch(result, /not mapped\):\*.*notify-pr-bot/);
 });
@@ -98,13 +103,24 @@ test("posts only when an auto-PR exists and surfaces GitHub and Slack failures",
   assert.equal(slackCall.options.redirect, "manual");
   slackBody = "  ok\n";
   await run(options);
+  slackBody = '{"ok":true}';
+  await run(options);
   slackBody = "<html>private response</html>";
   await assert.rejects(run(options), {
-    message: "Slack webhook returned HTTP 200 with an unexpected HTML or XML response",
+    message: "unrecognized webhook type returned HTTP 200 with an unexpected HTML or XML response",
+  });
+  slackBody = '{"ok":false,"error":"not_authed","secret":"private value"}';
+  await assert.rejects(run(options), {
+    message: "unrecognized webhook type returned HTTP 200 with an unexpected JSON (ok=false, error=not_authed) response",
+  });
+  slackBody = '{"ok":false,"error":"private value","body":"private value"}';
+  await assert.rejects(run(options), {
+    message: "unrecognized webhook type returned HTTP 200 with an unexpected JSON (ok=false, unrecognized error) response",
   });
   slackStatus = 302;
   await assert.rejects(run(options), /HTTP 302 \(redirect not followed\)/);
   slackStatus = 500;
+  slackBody = '{"ok":true}';
   await assert.rejects(run(options), /Slack webhook returned HTTP 500/);
   githubStatus = 403;
   await assert.rejects(run(options), /GitHub returned 403/);

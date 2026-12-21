@@ -8,6 +8,57 @@ function escapeSlack(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function webhookKind(webhook) {
+  const url = new URL(webhook);
+  if (url.hostname === "hooks.slack.com" && url.pathname.startsWith("/services/")) {
+    return "Slack incoming webhook";
+  }
+  if (url.hostname === "hooks.slack.com" && url.pathname.startsWith("/triggers/")) {
+    return "Slack workflow trigger";
+  }
+  if (url.hostname === "slack.com" && url.pathname.startsWith("/api/")) {
+    return "Slack Web API";
+  }
+  return "unrecognized webhook type";
+}
+
+function describeUnexpectedResponse(body) {
+  if (!body) return "empty";
+  if (body.startsWith("<")) return "HTML or XML";
+  if (!body.startsWith("{") && !body.startsWith("[")) return "text";
+
+  let json;
+  try {
+    json = JSON.parse(body);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return "malformed JSON";
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) return "JSON";
+  const details = [];
+  if (typeof json.ok === "boolean") details.push(`ok=${json.ok}`);
+  if (typeof json.success === "boolean") details.push(`success=${json.success}`);
+  if (Number.isInteger(json.statusCode) && json.statusCode >= 100 && json.statusCode <= 599) {
+    details.push(`statusCode=${json.statusCode}`);
+  }
+  const knownErrors = ["invalid_auth", "not_authed", "missing_scope", "invalid_payload",
+    "channel_not_found", "not_in_channel", "account_inactive", "invalid_arguments"];
+  if (knownErrors.includes(json.error)) details.push(`error=${json.error}`);
+  else if (typeof json.error === "string") details.push("unrecognized error");
+  return details.length ? `JSON (${details.join(", ")})` : "JSON";
+}
+
+function webhookSucceeded(body) {
+  if (body === "ok") return true;
+  try {
+    const json = JSON.parse(body);
+    return json !== null && typeof json === "object" && !Array.isArray(json) && json.ok === true;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return false;
+  }
+}
+
 function validateMapping(mapping) {
   if (!mapping || typeof mapping !== "object" || !mapping.authors ||
       typeof mapping.authors !== "object" || Array.isArray(mapping.authors)) {
@@ -47,7 +98,7 @@ async function getReleasePullRequests(repo, token, fetchImpl = fetch) {
   }
 }
 
-function formatSummary(pr, repo, mapping, mentioned, unmapped, warnings) {
+function formatSummary(pr, repo, mapping, unmapped, warnings) {
   const match = (pr.body || "").match(/<details>\s*<summary>Copy Rendered Summary<\/summary>([\s\S]*?)<\/details>/i);
   if (!match) {
     warnings.push(`${repo} #${pr.number}: copy-ready summary missing; check the PR manually.`);
@@ -67,42 +118,43 @@ function formatSummary(pr, repo, mapping, mentioned, unmapped, warnings) {
     const author = repo === "notification-terraform"
       ? rawAuthor.replace(/ \[[^\]]+\]$/, "")
       : rawAuthor;
+    let formattedAuthor = escapeSlack(rawAuthor);
     if (!/\[bot\]$/i.test(author)) {
       const slackId = Object.prototype.hasOwnProperty.call(mapping.authors, author)
         ? mapping.authors[author]
         : null;
-      if (slackId) mentioned.add(slackId);
+      if (slackId) formattedAuthor = `<@${slackId}>${escapeSlack(rawAuthor.slice(author.length))}`;
       else unmapped.add(author);
     }
     const safeUrl = escapeSlack(url.replace(/\|/g, "%7C"));
-    return `- <${safeUrl}|${escapeSlack(label)}> - ${escapeSlack(title)} — ${escapeSlack(rawAuthor)}`;
+    return `- <${safeUrl}|${escapeSlack(label)}> - ${escapeSlack(title)} — ${formattedAuthor}`;
   }).join("\n");
 }
 
 function buildMessage(releases, mapping) {
   validateMapping(mapping);
-  const mentioned = new Set();
   const unmapped = new Set();
   const warnings = [];
   const summaries = [];
+  const releaseLinks = [];
 
   for (const { repo, prs } of releases) {
     if (prs.length > 1) warnings.push(`${repo}: multiple open auto-PRs; confirm which one to release.`);
     for (const pr of prs) {
-      const summary = formatSummary(pr, repo, mapping, mentioned, unmapped, warnings);
-      summaries.push(`*<${escapeSlack(pr.html_url)}|${escapeSlack(repo)} #${pr.number}>*\n${summary}`);
+      const summary = formatSummary(pr, repo, mapping, unmapped, warnings);
+      if (summary) summaries.push(summary);
+      releaseLinks.push(`<${escapeSlack(pr.html_url)}|${escapeSlack(repo)} #${pr.number}>`);
     }
   }
-  if (!summaries.length) return null;
+  if (!releaseLinks.length) return null;
 
   const oncall = mapping.oncallGroupId
     ? `<!subteam^${mapping.oncallGroupId}>`
     : "@notify-oncall (mention manually; group ID not configured)";
-  const authors = mentioned.size ? [...mentioned].map((id) => `<@${id}>`).join(" ") : "None mapped";
   const parts = [
-    `${oncall} — production release approval`,
-    `Contributors: ${authors}\nPlease review your changes and react with :+1: to approve the release.`,
+    `Reminder: ${oncall} Shall we <https://docs.google.com/document/d/17kVWBN4OK_mSgTK7h_dTyC1kpjcY_UhXOn1FpolH-GM/edit#heading=h.uu12t3cpj0bw|release> Notify today? (Components, Terraform &amp; Manifests K8s)`,
     ...summaries,
+    `Please review your changes and react with :+1: to approve the release.\nRelease PRs: ${releaseLinks.join(" | ")}`,
   ];
   if (unmapped.size) {
     parts.push(`*Mention manually (Slack ID not mapped):* ${[...unmapped].map(escapeSlack).join(", ")}`);
@@ -135,11 +187,10 @@ async function run({ token, webhook, mapping, fetchImpl = fetch }) {
     throw new Error(`Slack webhook returned HTTP ${response.status}${redirect}`);
   }
   const responseBody = (await response.text()).trim();
-  if (responseBody !== "ok") {
-    const responseType = !responseBody ? "empty"
-      : /^</.test(responseBody) ? "HTML or XML"
-        : /^[{[]/.test(responseBody) ? "JSON-like" : "text";
-    throw new Error(`Slack webhook returned HTTP ${response.status} with an unexpected ${responseType} response`);
+  if (!webhookSucceeded(responseBody)) {
+    throw new Error(
+      `${webhookKind(webhook)} returned HTTP ${response.status} with an unexpected ${describeUnexpectedResponse(responseBody)} response`
+    );
   }
   console.log("Release reminder posted to Slack.");
 }
